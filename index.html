@@ -68128,95 +68128,62 @@ color: #FFFFFF !important;
         }
 
         // 调用生图 API 生成图片
-        async function generateImageFromDescription(description, settings) {
-            try {
-                const { apiUrl, apiKey, model, size, quality } = settings;
+       async function generateImageFromDescription(description, settings) {
+    try {
+        const { apiUrl, apiKey, model, size, quality } = settings;
+        const WORKER_URL = "https://image-gen-proxy.ganzijie20041201.workers.dev";
 
-                if (!apiUrl || !apiKey) {
-                    console.error("生图 API 配置不完整");
-                    return null;
-                }
-
-                // SiliconFlow 特殊处理
-                const isSiliconFlow = apiUrl.includes("siliconflow");
-
-                let requestBody;
-                let headers = {
-                    "Content-Type": "application/json",
-                    "Authorization": "Bearer " + apiKey
-                };
-
-                if (isSiliconFlow) {
-                    // SiliconFlow 格式
-                    requestBody = {
-                        model: model || "Kwai-Kolors/Kolors",
-                        prompt: description,
-                        batch_size: 1,
-                        seed: Math.floor(Math.random() * 1000000),
-                        num_inference_steps: 50,
-                        guidance_scale: 7.5
-                    };
-                    console.log("🎨 [SiliconFlow] 请求参数:", requestBody);
-                } else {
-                    // OpenAI 兼容格式
-                    requestBody = {
-                        model: model || "dall-e-3",
-                        prompt: description,
-                        n: 1,
-                        size: size || "1024x1024",
-                        quality: quality || "standard"
-                    };
-                }
-
-                const response = await fetch(apiUrl + "/images/generations", {
-                    method: "POST",
-                    headers: headers,
-                    body: JSON.stringify(requestBody)
-                });
-
-                if (!response.ok) {
-                    const errorText = await response.text();
-                    console.error("生图 API 调用失败:", response.status, errorText);
-                    return null;
-                }
-
-                const data = await response.json();
-                console.log("🎨 生图 API 响应:", data);
-
-                // SiliconFlow 格式
-                if (isSiliconFlow && data.images && data.images[0]) {
-                    // SiliconFlow 返回的是 base64 或者 url
-                    if (data.images[0].url) {
-                        return await urlToBase64(data.images[0].url);
-                    }
-                    if (data.images[0].image) {
-                        return "data:image/png;base64," + data.images[0].image;
-                    }
-                    if (typeof data.images[0] === "string" && data.images[0].startsWith("data:image")) {
-                        return data.images[0];
-                    }
-                    if (typeof data.images[0] === "string" && data.images[0].startsWith("http")) {
-                        return await urlToBase64(data.images[0]);
-                    }
-                }
-
-                // OpenAI 格式
-                if (data.data && data.data[0] && data.data[0].url) {
-                    return await urlToBase64(data.data[0].url);
-                }
-
-                if (data.data && data.data[0] && data.data[0].b64_json) {
-                    return "data:image/png;base64," + data.data[0].b64_json;
-                }
-
-                console.error("无法解析生图 API 响应:", data);
-                return null;
-
-            } catch (error) {
-                console.error("生图 API 调用异常:", error);
-                return null;
-            }
+        // Pollinations 免费模式（无需 Key）
+        if (model === "pollinations" || (!apiUrl && !apiKey)) {
+            const encoded = encodeURIComponent(description);
+            const [w, h] = (size || "1024x1024").split("x");
+            return `https://image.pollinations.ai/prompt/${encoded}?width=${w}&height=${h}&nologo=true&seed=${Math.floor(Math.random()*99999)}`;
         }
+
+        // 判断 provider
+        let provider = "custom";
+        if (apiUrl && apiUrl.includes("siliconflow")) provider = "siliconflow";
+        else if (apiUrl && apiUrl.includes("openai")) provider = "openai";
+        else if (apiUrl && apiUrl.includes("googleapis")) provider = "gemini";
+
+        const resp = await fetch(WORKER_URL, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ provider, prompt: description, size, quality, model, apiUrl, apiKey })
+        });
+
+        const data = await resp.json();
+        console.log("🎨 Worker 响应:", data);
+
+        // SiliconFlow 格式
+        if (data.images && data.images[0]) {
+            const img = data.images[0];
+            if (img.url) return await urlToBase64(img.url);
+            if (img.image) return "data:image/png;base64," + img.image;
+            if (typeof img === "string" && img.startsWith("http")) return await urlToBase64(img);
+            if (typeof img === "string" && img.startsWith("data:image")) return img;
+        }
+
+        // OpenAI / 通用格式
+        if (data.data && data.data[0]) {
+            if (data.data[0].url) return await urlToBase64(data.data[0].url);
+            if (data.data[0].b64_json) return "data:image/png;base64," + data.data[0].b64_json;
+        }
+
+        // Gemini 格式
+        if (data.predictions && data.predictions[0]) {
+            const p = data.predictions[0];
+            if (p.bytesBase64Encoded) return "data:image/png;base64," + p.bytesBase64Encoded;
+        }
+
+        console.error("无法解析生图响应:", data);
+        return null;
+
+    } catch (error) {
+        console.error("生图调用异常:", error);
+        return null;
+    }
+}
 
         // 将图片 URL 转成 base64
         async function urlToBase64(url) {
